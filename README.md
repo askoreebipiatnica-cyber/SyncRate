@@ -2,6 +2,7 @@
 
 > **Мгновенная конвертация валют и криптовалют при выделении текста прямо в браузере. Полностью бесплатное расширение с открытым исходным кодом.**
 
+[![Version](https://img.shields.io/badge/Version-2.0.0-6e40c9.svg)](https://github.com/askoreebipiatnica-cyber/SyncRate/releases/tag/v2.0.0)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#)
 [![Platform](https://img.shields.io/badge/Platform-Chrome%20%7C%20Edge%20%7C%20Firefox-orange.svg)](#)
@@ -21,8 +22,9 @@
 | Кнопка / Button | Ссылка / Destination |
 | :--- | :--- |
 | **🌐 Website** | [Открыть промо-сайт / Visit Website](https://askoreebipiatnica-cyber.github.io/SyncRate/) |
-| **📦 Download Extension** | [Скачать готовое расширение (ZIP)](https://github.com/askoreebipiatnica-cyber/SyncRate/releases/latest/download/SyncRate.zip) |
-| **📖 Documentation** | [Инструкция и возможности](#-описание-возможностей) |
+| **📦 Download v2.0.0** | [Скачать готовое расширение (ZIP)](https://github.com/askoreebipiatnica-cyber/SyncRate/releases/latest/download/SyncRate.zip) |
+| **📋 Changelog** | [История изменений / CHANGELOG.md](CHANGELOG.md) |
+| **📖 Documentation** | [Инструкция и возможности](#-основные-возможности) |
 | **❤️ Support Project** | [Поддержать проект (CloudTips)](https://pay.cloudtips.ru/p/59a0c662) |
 
 ---
@@ -39,7 +41,13 @@
 * **Более 160 фиатных валют и топ-30 криптовалют**: Полная интеграция с биржами и основными мировыми активами.
 * **Официальные курсы ЦБ**: Поддержка курсов Европейского центрального банка (ЕЦБ), Центрального банка РФ (ЦБ РФ), Национального банка Украины (НБУ) и Нацбанка Республики Беларусь (НБРБ).
 * **Мультиязычный интерфейс**: Полная локализация на английский, русский, украинский, казахский, немецкий, испанский и китайский языки.
-* **Высокая конфиденциальность**: Все вычисления происходят локально; ваши личные данные никуда не передаются.
+* **Высокая конфиденциальность**: Все вычисления происходят локально; никаких пользовательских идентификаторов и телеметрии.
+
+#### 🆕 Что нового в v2.0.0
+* Исправлены все 17 ошибок аудита: точный разбор дробных числительных, мелких единиц (`cents`, `копеек`), составных символов валют (`R$`, `MX$`, `HK$`, `JP¥`, `CN¥`), отрицательных чисел и `т.р.`.
+* Единый справочник (164 фиатных и 33+ криптовалют) для парсера, фона и попапа; рабочие курсы ЕЦБ и обратные пары официальных банков (`RUB → USD`).
+* Усилена защита сервера и расширения, очищены зависимости (0 уязвимостей), добавлены автотесты и контрольная сумма `SyncRate.zip.sha256` к релизам.
+* Подробный список изменений — в **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
 
@@ -102,7 +110,13 @@ All premium features — including advanced cryptocurrencies, official national 
 * **160+ Fiat Currencies & Top Cryptocurrencies**: Fully integrated with live exchange rates and major global assets.
 * **Official Central Bank Rates**: Real-time reference rates from the European Central Bank (ECB), Central Bank of the Russian Federation (CBRF), National Bank of Ukraine (NBU), and National Bank of the Republic of Belarus (NBRB).
 * **Multi-language UI**: Fully localized into English, Russian, Ukrainian, Kazakh, German, Spanish, and Chinese.
-* **Privacy-First Design**: Performs all conversion algorithms locally inside your browser; no sensitive user data is ever stored, tracked, or transmitted.
+* **Privacy-First Design**: Performs all conversion algorithms locally inside your browser; zero user identifiers, tracking, or telemetry.
+
+#### 🆕 What's New in v2.0.0
+* Resolved all 17 audit issues: accurate fractional word numerals, minor units (`cents`, `копеек`), compound currency symbols (`R$`, `MX$`, `HK$`, `JP¥`, `CN¥`), negatives, and `т.р.`.
+* Single shared currency catalog (164 fiats & 33+ crypto) across parser, background worker, and popup; working ECB official rates and reverse official pairs (`RUB → USD`).
+* Hardened server and extension security, cleaned dependencies (0 vulnerabilities), and added automated tests + `SyncRate.zip.sha256` checksum publishing in releases.
+* See the full release history in **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
 
@@ -166,6 +180,9 @@ npm run dev
 
 # Compile release and generate unpack zips
 npm run build
+
+# Run deterministic unit & integration tests
+node extension/background.api.test.js && npm test
 ```
 
 ---

@@ -1,31 +1,29 @@
 # SyncRate — Feature Status Tracker / Таблица статуса возможностей
 
-This document tracks all completed functional modules and user scenarios for the SyncRate Open Source project (both frontend landing pages and extension components).
+This document tracks all implemented functional modules for the SyncRate v2.0.0 Open Source project (Apache-2.0, zero tracking).
 
-В этом документе отслеживаются все готовые функциональные возможности и сценарии использования открытого проекта SyncRate (как веб-интерфейса, так и самого расширения).
+В этом документе отражён фактический статус модулей открытого проекта SyncRate v2.0.0 (Apache-2.0, без отслеживания пользователей).
 
 ---
 
 ## Web Landing Page / Веб-сайт проекта
 
-| ID | Feature Name / Модуль | User Story (Пользовательская история) | Expected Behavior (Ожидаемое поведение) | Status | Notes (Заметки) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **LP-01** | Multi-language UI / Мультиязычность лендинга | As a global user, I want to see the webpage in my native language so I can easily understand the project. | Auto-detects browser language. Manual language switcher (RU, EN, ZH, KK, DE, ES, UK) updates all texts instantly without page reload. | **Completed** | Full localization is responsive and robust. |
-| **LP-02** | Interactive Live Demo / Демонстрация конвертации | As a visitor, I want to see how the conversion popup looks, so I can understand the extension's value. | Interactive `ConversionAnimation` simulates text highlighting on a webpage and showcases the elegant popup converter tooltip in action. | **Completed** | Smooth animations, mobile-friendly design. |
-| **LP-03** | Source Code & ZIP Download / Скачивание ZIP-архива | As a developer/user, I want to download the ZIP package directly to install it manually in developer mode. | Clicking the download button serves the packed or source ZIP archive with the correct `application/zip` MIME-type. | **Completed** | Instant local downloading is fully integrated. |
-| **LP-04** | CRX Extension Download / Скачивание CRX-пакета | As an advanced user, I want to download the compiled CRX file to install it directly. | Clicking the download button serves the `.crx` file with the correct Chrome extension MIME-type. | **Completed** | Seamless downloading. |
-| **LP-05** | Community Feedback Hub / Форма обратной связи | As a user, I want to send suggestions or report bugs directly to the project maintainers. | Interactive feedback form with automatic diagnostics data (version, browser, environment specs) automatically submitted securely. | **Completed** | Saves messages directly to the community hub DB. |
+| ID | Feature Name / Модуль | Expected Behavior (Фактическое поведение) | Status | Notes (Заметки) |
+| :--- | :--- | :--- | :--- | :--- |
+| **LP-01** | Multi-language UI / Мультиязычность лендинга | Auto-detects browser language. Manual switcher (RU, EN, ZH, KK, DE, ES, UK) updates all UI copy and `<html lang>` instantaneously. | **Completed** | Strictly typed `Translations` dictionary with zero missing keys. |
+| **LP-02** | Interactive Live Demo / Демонстрация конвертации | `ConversionAnimation` demonstrates highlighting a price and viewing the converted tooltip. | **Completed** | Smooth animations, responsive layout. |
+| **LP-03** | ZIP Download / Скачивание ZIP-архива | Downloads `SyncRate.zip` from GitHub Releases or local `/SyncRate.zip` with `application/zip` MIME type. | **Completed** | `manifest.json` sits directly at the archive root; legacy CRX removed. |
+| **LP-04** | Community Feedback Portal / Обратная связь | Validated feedback form with optional server-side HTTPS webhook (`FEEDBACK_WEBHOOK_URL`) and honest prefilled GitHub Issues fallback. | **Completed** | Zero database storage; no telemetry or diagnostics collected. |
 
 ---
 
 ## Chrome / Edge Extension / Браузерное расширение
 
-| ID | Feature Name / Модуль | User Story (Пользовательская история) | Expected Behavior (Ожидаемое поведение) | Status | Notes (Заметки) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **EXT-01**| Select & Convert / Выдели и Конвертируй | As a user, I want to highlight any text selection on any website to get an immediate conversion. | Microsecond parser recognizes currency formats, symbols (e.g., $, €, ₽, ₴, ₸) and values, displaying a sleek hover tooltip near the cursor. | **Completed** | High precision parsing with multi-separator support. |
-| **EXT-02**| 160+ Currencies & Crypto / Поддержка 160+ валют | As a user, I want to convert not only global fiat currencies but also popular crypto assets. | Supports major international fiat codes and top cryptocurrencies (BTC, ETH, USDT, SOL, etc.) with real-time exchange rates. | **Completed** | Comprehensive currency matrix. |
-| **EXT-03**| Official Bank Rates / Официальные курсы ЦБ | As a user, I want to view rates based on official central banks' statements. | Real-time exchange rate source selectors for the European Central Bank (ECB), CB RF, NBU, and NBRB. | **Completed** | Highly accurate source mappings. |
-| **EXT-04**| Multi-slot Dashboard / Панель мониторинга | As a user, I want to monitor multiple currency pairs simultaneously inside my extension settings popup. | Fully-featured 4-slot live currency dashboard in the extension popup menu. All slots unlocked for everyone. | **Completed** | Fast asynchronous updating. |
-| **EXT-05**| Intelligent IP Geo-Detection / Автоопределение по IP | As a user, I want the extension to automatically set my local currency upon initial installation. | Silent geographical detection translates the user's IP country code into the correct local currency code automatically. | **Completed** | High accuracy location provider. |
-| **EXT-06**| Smart Local Caching / Локальное кэширование | As a user, I want the extension to load cached rates instantly, even when offline. | Optimized client-side SQLite/storage cache reduces unnecessary web requests and keeps the browser lightweight. | **Completed** | Built-in offline support. |
-| **EXT-07**| Multi-language popup / Мультиязычный попап | As a user, I want the settings popup to match my preferred language. | Popup UI is localized to English, Russian, Ukrainian, Kazakh, German, Spanish, and Chinese. | **Completed** | Fluid translation mechanism. |
+| ID | Feature Name / Модуль | Expected Behavior (Фактическое поведение) | Status | Notes (Заметки) |
+| :--- | :--- | :--- | :--- | :--- |
+| **EXT-01** | Select & Convert / Выдели и Конвертируй | Parses numbers, K/M/B suffixes, spelled-out numerals, minor units (cents/kopecks), and compound currency symbols (`R$`, `MX$`, `HK$`, `JP¥`, `CN¥`), showing a Shadow DOM tooltip. | **Completed** | Monotonic request guard prevents stale tooltip flashes. |
+| **EXT-02** | 160+ Fiats & 33+ Crypto / Валюты и криптовалюты | Single shared catalog (`currencies.js`) powers parser, background worker, and popup dropdowns (`POL`/`MATIC` fallback supported). | **Completed** | Zero hardcoded duplicates across modules. |
+| **EXT-03** | Official Bank Rates / Официальные курсы ЦБ | Fetches official rates from CBRF (RUB), NBU (UAH), NBRB (BYN), and ECB via Frankfurter API (EUR) in both directions (`USD→RUB` and `RUB→USD`). | **Completed** | Strictly validates HTTP status and numeric payloads; falls back cleanly to market rates. |
+| **EXT-04** | Multi-slot Dashboard / Панель мониторинга | 4-slot live currency dashboard inside the popup with dynamic formatting for tiny crypto rates. | **Completed** | All slots unlocked for everyone under Apache-2.0. |
+| **EXT-05** | Smart Local Caching / Локальное TTL-кэширование | Stores validated exchange rates locally in `chrome.storage.local` with TTL (1 min crypto, 1 h market fiat, 12 h official banks) and hourly alarm cleanup. | **Completed** | Zero external databases, zero user identifiers (`installId` removed). |
+| **EXT-06** | Multi-language Popup / Мультиязычный попап | Popup UI, currency labels, and GitHub Releases update checker messages are localized in RU, EN, UK, KK, DE, ES, and ZH. | **Completed** | Uses safe DOM APIs (`replaceChildren`, SVG `setAttribute`). |

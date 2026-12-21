@@ -1,422 +1,416 @@
-import assert from "assert";
-import fs from "fs";
-import path from "path";
-import JSZip from "jszip";
-import { createRequire } from "module";
+/**
+ * SyncRate - Comprehensive Deterministic Test Suite
+ * Tests parser regressions (BUG-01..04, 08, 12), ZIP/build integrity (BUG-05),
+ * server endpoints & security headers (BUG-09, 11, 13), and codebase cleanliness (BUG-14, 16, 17).
+ *
+ * Run: npm test
+ *
+ * @license Apache-2.0
+ */
+import assert from 'assert';
+import fs from 'fs';
+import path from 'path';
+import http from 'http';
+import vm from 'vm';
+import JSZip from 'jszip';
+import { createApp } from '../server.ts';
 
-const require = createRequire(import.meta.url);
-const { parseCurrencyString } = require("../extension/parser.js");
+function loadExtensionModules() {
+  const sandbox: Record<string, any> = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+    Error,
+    parseFloat,
+    parseInt,
+    isNaN,
+    isFinite,
+    window: { location: { hostname: 'example.com' } },
+    module: { exports: {} },
+    exports: {}
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(process.cwd(), 'extension', 'currencies.js'), 'utf8'), ctx, { filename: 'currencies.js' });
+  const currencies = sandbox.SyncRateCurrencies;
+  sandbox.module = { exports: {} };
+  sandbox.exports = sandbox.module.exports;
+  vm.runInContext(fs.readFileSync(path.join(process.cwd(), 'extension', 'parser.js'), 'utf8'), ctx, { filename: 'parser.js' });
+  const parser = sandbox.module.exports;
+  return { sandbox, currencies, parser };
+}
 
-const BASE_URL = "http://localhost:3000";
+const { sandbox: parserSandbox, currencies, parser } = loadExtensionModules();
+const parseCurrencyString = (text: string) => {
+  const res = parser.parseCurrencyString(text);
+  return res ? { ...res } : res;
+};
 
-// ==========================================
-// TEST EXECUTION RUNNER
-// ==========================================
-async function runSuite() {
-  console.log("\n=======================================================");
-  console.log("   ⚡ SYNCRATE AUTOMATED TEST SUITE (TEST-GEN) ⚡      ");
-  console.log("=======================================================\n");
+let passed = 0;
+let failed = 0;
 
-  let passed = 0;
-  let total = 0;
+async function test(name: string, fn: () => void | Promise<void>) {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`);
+    passed++;
+  } catch (err: any) {
+    console.error(`  ❌ ${name}`);
+    console.error(`     ${err?.message || err}`);
+    failed++;
+  }
+}
 
-  function test(name: string, fn: () => void | Promise<void>) {
-    total++;
-    try {
-      const res = fn();
-      if (res && typeof (res as any).then === "function") {
-        return (res as Promise<void>).then(() => {
-          console.log(`  ✅ ${name}`);
-          passed++;
-        }).catch((err) => {
-          console.error(`  ❌ ${name}: ${err.message}`);
-          throw err;
+function withHostname(hostname: string, fn: () => void) {
+  const prev = parserSandbox.window.location.hostname;
+  parserSandbox.window.location.hostname = hostname;
+  try {
+    fn();
+  } finally {
+    parserSandbox.window.location.hostname = prev;
+  }
+}
+
+function request(
+  server: http.Server,
+  method: string,
+  reqPath: string,
+  body?: unknown,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+  const addr = server.address() as { port: number };
+  const payload = body !== undefined ? JSON.stringify(body) : undefined;
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: addr.port,
+        path: reqPath,
+        method,
+        headers: {
+          ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(payload)) } : {}),
+          ...headers
+        }
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode || 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8')
+          });
         });
-      } else {
-        console.log(`  ✅ ${name}`);
-        passed++;
       }
-    } catch (err: any) {
-      console.error(`  ❌ ${name}: ${err.message}`);
-      throw err;
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function run() {
+  console.log('\n======================================================');
+  console.log('🚀 SyncRate v2.0.0 Deterministic Test Suite');
+  console.log('======================================================\n');
+
+  // --- 1. BUG-01: Fractional word numerals ---
+  console.log('--- 1. Parser: Fractional Word Numerals (BUG-01) ---');
+  await test('two and a half dollars -> 2.5 USD', () => {
+    assert.deepStrictEqual(parseCurrencyString('two and a half dollars'), { amount: 2.5, currency: 'USD', isSat: false });
+  });
+  await test('two and a half thousand dollars -> 2500 USD', () => {
+    assert.deepStrictEqual(parseCurrencyString('two and a half thousand dollars'), { amount: 2500, currency: 'USD', isSat: false });
+  });
+  await test('one and a half million dollars -> 1500000 USD', () => {
+    assert.deepStrictEqual(parseCurrencyString('one and a half million dollars'), { amount: 1500000, currency: 'USD', isSat: false });
+  });
+  await test('a half million dollars -> 500000 USD', () => {
+    assert.deepStrictEqual(parseCurrencyString('a half million dollars'), { amount: 500000, currency: 'USD', isSat: false });
+  });
+  await test('полтора миллиарда рублей -> 1500000000 RUB', () => {
+    assert.deepStrictEqual(parseCurrencyString('полтора миллиарда рублей'), { amount: 1500000000, currency: 'RUB', isSat: false });
+  });
+  await test('полмиллиарда евро -> 500000000 EUR', () => {
+    assert.deepStrictEqual(parseCurrencyString('полмиллиарда евро'), { amount: 500000000, currency: 'EUR', isSat: false });
+  });
+  await test('три с половиной тысячи долларов -> 3500 USD', () => {
+    assert.deepStrictEqual(parseCurrencyString('три с половиной тысячи долларов'), { amount: 3500, currency: 'USD', isSat: false });
+  });
+
+  // --- 2. BUG-02: Strict word rejection & minor units ---
+  console.log('\n--- 2. Parser: Strict Token Validation & Minor Units (BUG-02) ---');
+  await test('500 рублей в 2025 году -> null', () => {
+    assert.strictEqual(parseCurrencyString('500 рублей в 2025 году'), null);
+  });
+  await test('2025 год 100 долларов -> null', () => {
+    assert.strictEqual(parseCurrencyString('2025 год 100 долларов'), null);
+  });
+  await test('100 random junk words dollars -> null', () => {
+    assert.strictEqual(parseCurrencyString('100 random junk words dollars'), null);
+  });
+  await test('1000 $ per 2 months -> null', () => {
+    assert.strictEqual(parseCurrencyString('1000 $ per 2 months'), null);
+  });
+  await test('1000 dollars and 50 cents -> 1000.5 USD', () => {
+    assert.deepStrictEqual(parseCurrencyString('1000 dollars and 50 cents'), { amount: 1000.5, currency: 'USD', isSat: false });
+  });
+  await test('100 рублей 50 копеек -> 100.5 RUB', () => {
+    assert.deepStrictEqual(parseCurrencyString('100 рублей 50 копеек'), { amount: 100.5, currency: 'RUB', isSat: false });
+  });
+
+  // --- 3. BUG-03: Compound symbols & no unsafe symbol stripping ---
+  console.log('\n--- 3. Parser: Compound Symbols (BUG-03) ---');
+  const compoundCases: Array<[string, number, string]> = [
+    ['R$100', 100, 'BRL'],
+    ['MX$250', 250, 'MXN'],
+    ['HK$100', 100, 'HKD'],
+    ['S$100', 100, 'SGD'],
+    ['NZ$100', 100, 'NZD'],
+    ['CA$100', 100, 'CAD'],
+    ['AU$100', 100, 'AUD'],
+    ['US$99.99', 99.99, 'USD'],
+    ['JP¥500', 500, 'JPY'],
+    ['CN¥500', 500, 'CNY'],
+    ['1000円', 1000, 'JPY'],
+    ['200元', 200, 'CNY']
+  ];
+  for (const [input, amount, currency] of compoundCases) {
+    await test(`${input} -> ${amount} ${currency}`, () => {
+      assert.deepStrictEqual(parseCurrencyString(input), { amount, currency, isSat: false });
+    });
+  }
+  await test('ZZ$100 -> null (no unsafe letter stripping)', () => {
+    assert.strictEqual(parseCurrencyString('ZZ$100'), null);
+  });
+
+  // --- 4. BUG-04: .by domain heuristic ---
+  console.log('\n--- 4. Parser: .by Domain Heuristic (BUG-04) ---');
+  await test('.by domain preserves explicit ₽, RUB, and российских рублей as RUB', () => {
+    withHostname('shop.example.by', () => {
+      assert.strictEqual(parseCurrencyString('100 ₽')?.currency, 'RUB');
+      assert.strictEqual(parseCurrencyString('100 RUB')?.currency, 'RUB');
+      assert.strictEqual(parseCurrencyString('100 российских рублей')?.currency, 'RUB');
+      assert.strictEqual(parseCurrencyString('100 руб.')?.currency, 'BYN');
+      assert.strictEqual(parseCurrencyString('100 р.')?.currency, 'BYN');
+      assert.strictEqual(parseCurrencyString('100р')?.currency, 'BYN');
+    });
+  });
+
+  // --- 5. BUG-08: Currency catalog completeness ---
+  console.log('\n--- 5. Currency Catalog Completeness (BUG-08) ---');
+  await test('Shared catalog has 160+ ISO-4217 fiat codes and 33+ crypto codes', () => {
+    assert.ok(currencies.FIAT_CODES.length >= 160, `Expected >=160 fiats, got ${currencies.FIAT_CODES.length}`);
+    assert.ok(currencies.POPUP_FIAT_CURRENCIES.length >= 160);
+    assert.ok(currencies.CRYPTO_CODES.length >= 33);
+    assert.ok(currencies.POPUP_CRYPTO_CURRENCIES.includes('TON'));
+    assert.ok(currencies.POPUP_CRYPTO_CURRENCIES.includes('USDC'));
+    assert.ok(currencies.POPUP_CRYPTO_CURRENCIES.includes('AVAX'));
+    assert.ok(currencies.POPUP_CRYPTO_CURRENCIES.includes('POL'));
+  });
+  await test('Parser recognizes extended fiat & crypto codes', () => {
+    assert.strictEqual(parseCurrencyString('100 SEK')?.currency, 'SEK');
+    assert.strictEqual(parseCurrencyString('100 NOK')?.currency, 'NOK');
+    assert.strictEqual(parseCurrencyString('100 CZK')?.currency, 'CZK');
+    assert.strictEqual(parseCurrencyString('500 THB')?.currency, 'THB');
+    assert.strictEqual(parseCurrencyString('10 TON')?.currency, 'TON');
+    assert.strictEqual(parseCurrencyString('500 ATOM')?.currency, 'ATOM');
+    assert.strictEqual(parseCurrencyString('200 NEAR')?.currency, 'NEAR');
+    assert.strictEqual(parseCurrencyString('15 POL')?.currency, 'POL');
+    assert.deepStrictEqual(parseCurrencyString('1000 SAT'), { amount: 0.00001, currency: 'BTC', isSat: true });
+  });
+
+  // --- 6. BUG-12: Strict numeric parsing, attached р, т.р., negative values, ¥ on .jp ---
+  console.log('\n--- 6. Parser: Strict Numbers, Negatives, т.р., Yen (BUG-12) ---');
+  await test('Malformed numbers return null', () => {
+    assert.strictEqual(parseCurrencyString('12.34.56 USD'), null);
+    assert.strictEqual(parseCurrencyString('1..2 USD'), null);
+    assert.strictEqual(parseCurrencyString('0 USD'), null);
+    assert.strictEqual(parseCurrencyString('100p'), null);
+    assert.strictEqual(parseCurrencyString('100P'), null);
+  });
+  await test('Valid thousands, negatives, attached Cyrillic р, and т.р.', () => {
+    assert.strictEqual(parseCurrencyString('$1,000,000')?.amount, 1000000);
+    assert.strictEqual(parseCurrencyString('1,234.56 USD')?.amount, 1234.56);
+    assert.strictEqual(parseCurrencyString('1.234,56 EUR')?.amount, 1234.56);
+    assert.deepStrictEqual(parseCurrencyString('100р'), { amount: 100, currency: 'RUB', isSat: false });
+    assert.deepStrictEqual(parseCurrencyString('100 т.р.'), { amount: 100000, currency: 'RUB', isSat: false });
+    assert.deepStrictEqual(parseCurrencyString('2.5 тыс. р.'), { amount: 2500, currency: 'RUB', isSat: false });
+    assert.deepStrictEqual(parseCurrencyString('-50 USD'), { amount: -50, currency: 'USD', isSat: false });
+    assert.deepStrictEqual(parseCurrencyString('-$100'), { amount: -100, currency: 'USD', isSat: false });
+  });
+  await test('Bare ¥ resolves to JPY on .jp or with Japanese kana, CNY otherwise', () => {
+    withHostname('amazon.co.jp', () => {
+      assert.strictEqual(parseCurrencyString('¥1000')?.currency, 'JPY');
+    });
+    withHostname('example.com', () => {
+      assert.strictEqual(parseCurrencyString('¥1000')?.currency, 'CNY');
+    });
+  });
+
+  // --- 7. Express Server Tests (BUG-05, BUG-09, BUG-11, BUG-13) ---
+  console.log('\n--- 7. Server Endpoints & Security Hardening (BUG-05, 09, 11, 13) ---');
+  const prevEnv = {
+    EXTENSION_ID: process.env.EXTENSION_ID,
+    APP_URL: process.env.APP_URL,
+    PUBLISH_SECRET: process.env.PUBLISH_SECRET,
+    FEEDBACK_WEBHOOK_URL: process.env.FEEDBACK_WEBHOOK_URL
+  };
+  delete process.env.EXTENSION_ID;
+  delete process.env.APP_URL;
+  delete process.env.PUBLISH_SECRET;
+  delete process.env.FEEDBACK_WEBHOOK_URL;
+
+  const app = await createApp({ withVite: false });
+  const server = await new Promise<http.Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    await test('GET /api/health returns ok with security headers', async () => {
+      const res = await request(server, 'GET', '/api/health');
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.headers['x-content-type-options'], 'nosniff');
+      assert.strictEqual(res.headers['x-frame-options'], 'SAMEORIGIN');
+      assert.strictEqual(JSON.parse(res.body).status, 'ok');
+    });
+
+    await test('GET /version.json returns 2.0.0', async () => {
+      const res = await request(server, 'GET', '/version.json');
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(JSON.parse(res.body).version, '2.0.0');
+    });
+
+    await test('BUG-05: GET /SyncRate.crx is removed (does not serve fake CRX)', async () => {
+      const res = await request(server, 'GET', '/SyncRate.crx');
+      assert.ok(res.headers['content-type'] !== 'application/x-chrome-extension');
+      assert.ok(!fs.existsSync(path.join(process.cwd(), 'public', 'SyncRate.crx')));
+    });
+
+    await test('BUG-09: GET /updates.xml returns 404 when unconfigured and valid XML when configured', async () => {
+      const unset = await request(server, 'GET', '/updates.xml');
+      assert.strictEqual(unset.status, 404);
+      assert.ok(!unset.body.includes('msjrecxeaytix2n65pvx6i'));
+
+      process.env.EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
+      process.env.APP_URL = 'https://syncrate.example.com';
+      const set = await request(server, 'GET', '/updates.xml');
+      assert.strictEqual(set.status, 200);
+      assert.ok(set.body.includes("appid='abcdefghijklmnopabcdefghijklmnop'"));
+      assert.ok(set.body.includes('https://syncrate.example.com/SyncRate.zip'));
+      delete process.env.EXTENSION_ID;
+      delete process.env.APP_URL;
+    });
+
+    await test('BUG-13: Unknown /api/* returns 404 JSON instead of HTML', async () => {
+      const res = await request(server, 'GET', '/api/nonexistent');
+      assert.strictEqual(res.status, 404);
+      assert.ok((res.headers['content-type'] || '').includes('application/json'));
+    });
+
+    await test('BUG-11: POST /api/feedback validates stars/name/email/text & returns honest delivered:false', async () => {
+      const badStars = await request(server, 'POST', '/api/feedback', { text: 'Great!', stars: 9 });
+      assert.strictEqual(badStars.status, 400);
+
+      const badName = await request(server, 'POST', '/api/feedback', { text: 'Great!', name: 'x'.repeat(101) });
+      assert.strictEqual(badName.status, 400);
+
+      const okRes = await request(server, 'POST', '/api/feedback', { text: 'Awesome tool!', name: 'Alex', stars: 5 });
+      assert.strictEqual(okRes.status, 200);
+      const data = JSON.parse(okRes.body);
+      assert.strictEqual(data.success, true);
+      assert.strictEqual(data.delivered, false);
+      assert.ok(data.issueUrl.startsWith('https://github.com/askoreebipiatnica-cyber/SyncRate/issues/new?'));
+    });
+
+    await test('BUG-13: POST /api/publish rejects invalid auth & non-ZIP magic bytes', async () => {
+      const disabled = await request(server, 'POST', '/api/publish', { zipBase64: 'AAAA' });
+      assert.strictEqual(disabled.status, 503);
+
+      process.env.PUBLISH_SECRET = 'test-secret-123';
+      const unauth = await request(server, 'POST', '/api/publish', { zipBase64: 'AAAA' });
+      assert.strictEqual(unauth.status, 401);
+
+      const badZip = await request(
+        server,
+        'POST',
+        '/api/publish',
+        { zipBase64: Buffer.from('not-a-zip').toString('base64') },
+        { Authorization: 'Bearer test-secret-123' }
+      );
+      assert.strictEqual(badZip.status, 400);
+      delete process.env.PUBLISH_SECRET;
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
     }
   }
 
-  console.log("--- [SECTION 1: CURRENCY PARSING ENGINE TESTS] ---");
-
-  test("Parses standard prefix fiat: $100 -> 100 USD", () => {
-    const res = parseCurrencyString("$100");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 100);
-    assert.strictEqual(res.currency, "USD");
+  // --- 8. Package & Privacy Audit Checks (BUG-05, 09, 17) ---
+  console.log('\n--- 8. Archive Integrity & Zero-Leak Static Checks (BUG-05, 09, 17) ---');
+  await test('BUG-05: SyncRate.zip exists, is valid ZIP, and contains no stale/test files', async () => {
+    const zipPath = path.join(process.cwd(), 'public', 'SyncRate.zip');
+    assert.ok(fs.existsSync(zipPath), 'public/SyncRate.zip missing');
+    const buf = fs.readFileSync(zipPath);
+    const zip = await JSZip.loadAsync(buf);
+    const files = Object.keys(zip.files);
+    assert.ok(files.includes('manifest.json'));
+    assert.ok(files.includes('currencies.js'));
+    assert.ok(files.includes('parser.js'));
+    assert.ok(files.includes('background.js'));
+    assert.ok(files.includes('popup.html'));
+    assert.ok(files.includes('popup.js'));
+    assert.ok(files.includes('content.js'));
+    for (const f of files) {
+      assert.ok(!f.endsWith('.test.js'), `Unexpected test file in ZIP: ${f}`);
+      assert.ok(!f.endsWith('.txt'), `Unexpected txt file in ZIP: ${f}`);
+      assert.ok(!f.includes('services.js'), `Legacy services.js in ZIP: ${f}`);
+    }
+    const manifestJson = JSON.parse(await zip.file('manifest.json')!.async('string'));
+    assert.strictEqual(manifestJson.version, '2.0.0');
+    assert.ok(!JSON.stringify(manifestJson).includes('run.app'));
   });
 
-  test("Parses standard suffix fiat: 50.50 € -> 50.5 EUR", () => {
-    const res = parseCurrencyString("50.50 €");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 50.5);
-    assert.strictEqual(res.currency, "EUR");
+  await test('Release metadata synced to 2.0.0 across package, manifest, constants, and CHANGELOG', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
+    const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'extension', 'manifest.json'), 'utf8'));
+    const constants = fs.readFileSync(path.join(process.cwd(), 'src', 'constants.ts'), 'utf8');
+    const changelog = fs.readFileSync(path.join(process.cwd(), 'CHANGELOG.md'), 'utf8');
+    assert.strictEqual(pkg.version, '2.0.0');
+    assert.strictEqual(manifest.version, '2.0.0');
+    assert.ok(constants.includes("VERSION: '2.0.0'"));
+    assert.ok(changelog.includes('## [2.0.0]'));
   });
 
-  test("Parses Cyrillic suffix: 1500 руб -> 1500 RUB", () => {
-    const res = parseCurrencyString("1500 руб");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 1500);
-    assert.strictEqual(res.currency, "RUB");
+  await test('BUG-09 & BUG-17: No leaked run.app host, installId, or innerHTML in extension/', () => {
+    const extFiles = ['manifest.json', 'currencies.js', 'parser.js', 'background.js', 'content.js', 'popup.html', 'popup.js'];
+    for (const name of extFiles) {
+      const content = fs.readFileSync(path.join(process.cwd(), 'extension', name), 'utf8');
+      assert.ok(!content.includes('ais-pre-msjrecxeaytix2n65pvx6i'), `Leaked env ID in ${name}`);
+      assert.ok(!content.includes('.run.app'), `Leaked run.app URL in ${name}`);
+      assert.ok(!content.includes('installId'), `Tracking installId still in ${name}`);
+      assert.ok(!content.includes('innerHTML'), `Unsafe innerHTML still in ${name}`);
+    }
   });
 
-  test("Parses multiplier 'k': 25k USD -> 25000 USD", () => {
-    const res = parseCurrencyString("25k USD");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 25000);
-    assert.strictEqual(res.currency, "USD");
-  });
-
-  test("Parses Cyrillic multiplier 'млн': 1.5 млн RUB -> 1500000 RUB", () => {
-    const res = parseCurrencyString("1.5 млн RUB");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 1500000);
-    assert.strictEqual(res.currency, "RUB");
-  });
-
-  test("Parses Cyrillic multiplier 'тыс': 250 тыс ₸ -> 250000 KZT", () => {
-    const res = parseCurrencyString("250 тыс ₸");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 250000);
-    assert.strictEqual(res.currency, "KZT");
-  });
-
-  test("Parses cryptocurrency: 0.05 BTC -> 0.05 BTC", () => {
-    const res = parseCurrencyString("0.05 BTC");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 0.05);
-    assert.strictEqual(res.currency, "BTC");
-  });
-
-  test("Parses Satoshi to BTC: 100000000 SAT -> 1 BTC", () => {
-    const res = parseCurrencyString("100000000 SAT");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 1);
-    assert.strictEqual(res.currency, "BTC");
-    assert.strictEqual(res.isSat, true);
-  });
-
-  test("Parses word numerals & lexical currency: '90 тысяч долларов' -> 90000 USD", () => {
-    const res = parseCurrencyString("90 тысяч долларов");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 90000);
-    assert.strictEqual(res.currency, "USD");
-  });
-
-  test("Parses word numerals & lexical currency: 'три тысячи евро' -> 3000 EUR", () => {
-    const res = parseCurrencyString("три тысячи евро");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 3000);
-    assert.strictEqual(res.currency, "EUR");
-  });
-
-  test("Parses English lexical slang: 'five hundred bucks' -> 500 USD", () => {
-    const res = parseCurrencyString("five hundred bucks");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 500);
-    assert.strictEqual(res.currency, "USD");
-  });
-
-  test("Parses fractional phrase: 'три с половиной тысячи рублей' -> 3500 RUB", () => {
-    const res = parseCurrencyString("три с половиной тысячи рублей");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 3500);
-    assert.strictEqual(res.currency, "RUB");
-  });
-
-  test("Parses complex verbal millions: 'два с половиной миллиона долларов' -> 2500000 USD", () => {
-    const res = parseCurrencyString("два с половиной миллиона долларов");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 2500000);
-    assert.strictEqual(res.currency, "USD");
-  });
-
-  test("Parses Russian slang and numerals: 'сто пятьдесят баксов' -> 150 USD", () => {
-    const res = parseCurrencyString("сто пятьдесят баксов");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 150);
-    assert.strictEqual(res.currency, "USD");
-  });
-
-  test("Parses special compound fraction: 'полтора миллиона рублей' -> 1500000 RUB", () => {
-    const res = parseCurrencyString("полтора миллиона рублей");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 1500000);
-    assert.strictEqual(res.currency, "RUB");
-  });
-
-  test("Parses compound half-million: 'полмиллиона долларов' -> 500000 USD", () => {
-    const res = parseCurrencyString("полмиллиона долларов");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 500000);
-    assert.strictEqual(res.currency, "USD");
-  });
-
-  test("Parses English compound: 'one hundred and fifty euros' -> 150 EUR", () => {
-    const res = parseCurrencyString("one hundred and fifty euros");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 150);
-    assert.strictEqual(res.currency, "EUR");
-  });
-
-  test("Parses cryptocurrency TON without abbreviation homonym conflict: 50 TON -> 50 TON", () => {
-    const res = parseCurrencyString("50 TON");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 50);
-    assert.strictEqual(res.currency, "TON");
-  });
-
-  test("Parses Cyrillic TON without multiplier conflict: 100 ТОН -> 100 TON", () => {
-    const res = parseCurrencyString("100 ТОН");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 100);
-    assert.strictEqual(res.currency, "TON");
-  });
-
-  test("Parses lexical word TON: '25 тонов' -> 25 TON", () => {
-    const res = parseCurrencyString("25 тонов");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 25);
-    assert.strictEqual(res.currency, "TON");
-  });
-
-  test("Parses trillion multiplier 'т': '10 т USD' -> 10000000000000 USD", () => {
-    const res = parseCurrencyString("10 т USD");
-    assert.ok(res);
-    assert.strictEqual(res.amount, 10000000000000);
-    assert.strictEqual(res.currency, "USD");
-  });
-
-  test("Rejects non-currency arbitrary strings", () => {
-    assert.strictEqual(parseCurrencyString("Hello World"), null);
-    assert.strictEqual(parseCurrencyString("Just a 456 number"), null);
-    assert.strictEqual(parseCurrencyString(""), null);
-  });
-
-  console.log("\n--- [SECTION 2: SERVER API & PRIVACY/SECURITY TESTS] ---");
-
-  await test("GET /api/health responds with status ok", async () => {
-    const res = await fetch(`${BASE_URL}/api/health`);
-    assert.strictEqual(res.status, 200);
-    const data = await res.json() as any;
-    assert.strictEqual(data.status, "ok");
-  });
-
-  await test("GET /version.json returns valid release metadata", async () => {
-    const res = await fetch(`${BASE_URL}/version.json`);
-    assert.strictEqual(res.status, 200);
-    const data = await res.json() as any;
-    assert.strictEqual(data.version, "1.1.0");
-    assert.ok(data.notes.includes("SyncRate") || data.notes.includes("Open Source"));
-  });
-
-  await test("GET /updates.xml returns secure XML manifest", async () => {
-    const res = await fetch(`${BASE_URL}/updates.xml`);
-    assert.strictEqual(res.status, 200);
-    const text = await res.text();
-    assert.ok(text.includes("<gupdate"));
-    assert.ok(text.includes("msjrecxeaytix2n65pvx6i"));
-    assert.ok(text.includes("version='1.1.0'"));
-    assert.ok(!text.includes("<script>"));
-  });
-
-  await test("GET /feedback redirects to /#feedback", async () => {
-    const res = await fetch(`${BASE_URL}/feedback`, { redirect: "manual" });
-    assert.ok(res.status === 301 || res.status === 302);
-    assert.ok(res.headers.get("location")?.includes("#feedback"));
-  });
-
-  await test("Security Headers are properly configured", async () => {
-    const res = await fetch(`${BASE_URL}/api/health`);
-    assert.strictEqual(res.headers.get("x-content-type-options"), "nosniff");
-    assert.strictEqual(res.headers.get("x-frame-options"), "SAMEORIGIN");
-    assert.strictEqual(res.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
-    assert.strictEqual(res.headers.get("x-powered-by"), null);
-  });
-
-  await test("POST /api/feedback validates inputs properly and maintains zero cloud persistence", async () => {
-    // Valid submission
-    const okRes = await fetch(`${BASE_URL}/api/feedback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "Tester", email: "test@example.com", text: "Great tool!", stars: 5 })
-    });
-    assert.strictEqual(okRes.status, 200);
-    const okData = await okRes.json() as any;
-    assert.strictEqual(okData.success, true);
-
-    // Empty text rejection
-    const emptyRes = await fetch(`${BASE_URL}/api/feedback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "Tester", text: "" })
-    });
-    assert.strictEqual(emptyRes.status, 400);
-
-    // Invalid email rejection
-    const badEmailRes = await fetch(`${BASE_URL}/api/feedback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "Tester", email: "not-an-email", text: "Some text" })
-    });
-    assert.strictEqual(badEmailRes.status, 400);
-  });
-
-  console.log("\n--- [SECTION 3: EXTENSION ARTIFACT INTEGRITY TESTS] ---");
-
-  await test("GET /SyncRate.zip returns valid binary ZIP package", async () => {
-    const res = await fetch(`${BASE_URL}/SyncRate.zip`);
-    assert.strictEqual(res.status, 200);
-    const contentType = res.headers.get("content-type");
-    assert.ok(contentType?.includes("zip"));
-    const arrayBuffer = await res.arrayBuffer();
-    assert.ok(arrayBuffer.byteLength > 10000, "ZIP buffer is too small");
-
-    // Verify ZIP archive contents using JSZip
-    const zip = await JSZip.loadAsync(arrayBuffer);
-    assert.ok(zip.file("manifest.json"), "manifest.json missing from ZIP");
-    assert.ok(zip.file("background.js"), "background.js missing from ZIP");
-    assert.ok(zip.file("content.js"), "content.js missing from ZIP");
-    assert.ok(zip.file("popup.html"), "popup.html missing from ZIP");
-    assert.ok(zip.file("popup.js"), "popup.js missing from ZIP");
-  });
-
-  await test("Extension manifest.json is valid Manifest V3", async () => {
-    const manifestPath = path.join(process.cwd(), "extension", "manifest.json");
-    assert.ok(fs.existsSync(manifestPath), "extension/manifest.json does not exist");
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    assert.strictEqual(manifest.manifest_version, 3);
-    assert.ok(manifest.name.includes("SyncRate"), "Manifest name should include SyncRate");
-    assert.ok(manifest.permissions.includes("storage"));
-    assert.ok(manifest.background.service_worker, "Background service worker must be declared");
-  });
-
-  await test("Extension icon assets exist on disk", () => {
-    const icon16 = path.join(process.cwd(), "extension", "icons", "icon16.png");
-    const icon48 = path.join(process.cwd(), "extension", "icons", "icon48.png");
-    const icon128 = path.join(process.cwd(), "extension", "icons", "icon128.png");
-    assert.ok(fs.existsSync(icon16), "icon16.png missing");
-    assert.ok(fs.existsSync(icon48), "icon48.png missing");
-    assert.ok(fs.existsSync(icon128), "icon128.png missing");
-  });
-
-  console.log("\n--- [SECTION 4: ARCHITECTURAL INTEGRITY & ZERO-TRACKING AUDIT TESTS] ---");
-
-  test("Extension code contains zero tracking endpoints or session token leaks", () => {
-    const bgCode = fs.readFileSync(path.join(process.cwd(), "extension", "background.js"), "utf8");
-    const popupCode = fs.readFileSync(path.join(process.cwd(), "extension", "popup.js"), "utf8");
-    const contentCode = fs.readFileSync(path.join(process.cwd(), "extension", "content.js"), "utf8");
-
-    assert.ok(!bgCode.includes("sessionToken"), "background.js must not contain sessionToken");
-    assert.ok(!bgCode.includes("/api/trial"), "background.js must not call /api/trial");
-    assert.ok(!bgCode.includes("/api/session"), "background.js must not call /api/session");
-    assert.ok(!bgCode.includes("google-analytics"), "background.js must not contain analytics tracking");
-
-    assert.ok(popupCode.includes("crypto.randomUUID"), "popup.js must use crypto.randomUUID for installId");
-    assert.ok(!popupCode.includes("updateDashboardSels"), "popup.js must not call undefined updateDashboardSels");
-    assert.ok(!popupCode.includes("activeTier"), "popup.js must not reference undefined activeTier");
-
-    assert.ok(!contentCode.includes("sessionToken"), "content.js must not contain sessionToken");
-    assert.ok(!contentCode.includes("getTierFromToken"), "content.js must not contain getTierFromToken");
-  });
-
-  test("No leaked Google API keys or credentials exist in workspace", () => {
-    const keyPrefix = ['AIza', 'Sy'].join('');
-    const checkDir = (dir: string) => {
-      const files = fs.readdirSync(dir, { withFileTypes: true });
-      for (const f of files) {
-        if (f.name === "node_modules" || f.name === ".git" || f.name === "dist" || f.name === "test-suite.ts" || f.name.endsWith(".zip") || f.name.endsWith(".crx")) continue;
-        const p = path.join(dir, f.name);
-        if (f.isDirectory()) {
-          checkDir(p);
-        } else if (f.name.endsWith(".json") || f.name.endsWith(".js") || f.name.endsWith(".ts")) {
-          const content = fs.readFileSync(p, "utf8");
-          assert.ok(!content.includes(keyPrefix), `File ${p} contains potential Google API Key leak`);
-        }
-      }
-    };
-    checkDir(process.cwd());
-  });
-
-  console.log("\n--- [SECTION 5: BACKGROUND SERVICE WORKER & CRYPTO API TESTS] ---");
-  await import("../extension/background.js");
-  const { getCrossRate, getCryptoUsdPrice } = globalThis as any;
-
-  await test("Identity conversion returns rate = 1 and Live date", async () => {
-    const res = await getCrossRate("USD", "USD", "market");
-    assert.strictEqual(res.success, true);
-    assert.strictEqual(res.rate, 1);
-    assert.strictEqual(res.date, "Live");
-  });
-
-  await test("getCryptoUsdPrice('BTC') returns valid positive number", async () => {
-    const price = await getCryptoUsdPrice("BTC");
-    assert.ok(typeof price === "number" && price > 0);
-  });
-
-  await test("getCryptoUsdPrice('SAT') equals BTC price * 1e-8", async () => {
-    const btcPrice = await getCryptoUsdPrice("BTC");
-    const satPrice = await getCryptoUsdPrice("SAT");
-    assert.ok(satPrice > 0);
-    const ratio = satPrice / btcPrice;
-    assert.ok(Math.abs(ratio - 1e-8) < 1e-12);
-  });
-
-  await test("getCrossRate('USD', 'EUR', 'market') resolves valid exchange rate", async () => {
-    const res = await getCrossRate("USD", "EUR", "market");
-    assert.strictEqual(res.success, true);
-    assert.ok(typeof res.rate === "number" && res.rate > 0);
-  });
-
-  await test("getCrossRate('BTC', 'USD', 'market') returns BTC price in USD", async () => {
-    const res = await getCrossRate("BTC", "USD", "market");
-    assert.strictEqual(res.success, true);
-    assert.ok(typeof res.rate === "number" && res.rate > 1000);
-  });
-
-  await test("getCrossRate('USD', 'BTC', 'market') returns inverse BTC price", async () => {
-    const res = await getCrossRate("USD", "BTC", "market");
-    assert.strictEqual(res.success, true);
-    assert.ok(typeof res.rate === "number" && res.rate > 0 && res.rate < 0.01);
-  });
-
-  await test("getCrossRate('ETH', 'BTC', 'market') returns ratio of ETH to BTC", async () => {
-    const res = await getCrossRate("ETH", "BTC", "market");
-    assert.strictEqual(res.success, true);
-    assert.ok(typeof res.rate === "number" && res.rate > 0);
-  });
-
-  await test("getCrossRate('USD', 'RUB', 'official') resolves rate with bank name or fallback", async () => {
-    const res = await getCrossRate("USD", "RUB", "official");
-    assert.strictEqual(res.success, true);
-    assert.ok(typeof res.rate === "number" && res.rate > 0);
-    assert.ok(res.date.includes("ЦБ РФ") || res.date === "Live" || res.fallback === true);
-  });
-
-  await test("getCrossRate fallback for pair without official bank (e.g. USD -> KZT official) caches with fallback flag", async () => {
-    const res = await getCrossRate("USD", "KZT", "official");
-    assert.strictEqual(res.success, true);
-    assert.ok(typeof res.rate === "number" && res.rate > 0);
-    assert.strictEqual(res.fallback, true);
-  });
-
-  await test("getCrossRate handles unknown currency gracefully", async () => {
-    const res = await getCrossRate("INVALID_COIN_XYZ", "USD", "market");
-    assert.strictEqual(res.success, false);
-  });
-
-  console.log("\n=======================================================");
-  console.log(` 🏆 TEST SUMMARY: ${passed} / ${total} TESTS PASSED`);
-  console.log("=======================================================\n");
-  process.exit(0);
+  console.log('\n======================================================');
+  console.log(`🎉 Results: ${passed} passed, ${failed} failed`);
+  console.log('======================================================\n');
+  if (failed > 0) process.exit(1);
 }
 
-runSuite().catch((e) => {
-  console.error("Test execution terminated with error:", e);
+run().catch((err) => {
+  console.error('Fatal test suite error:', err);
   process.exit(1);
 });

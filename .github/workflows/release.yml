@@ -35,14 +35,20 @@ jobs:
       - name: Build extension and pack ZIP
         run: npm run build
 
-      - name: Upload SyncRate.zip to Release
+      - name: Run deterministic tests
+        run: node extension/background.api.test.js && npm test
+
+      - name: Generate SHA-256 checksum
+        run: sha256sum SyncRate.zip > SyncRate.zip.sha256
+
+      - name: Upload SyncRate.zip and checksum to Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             SyncRate.zip
+            SyncRate.zip.sha256
           tag_name: ${{ github.event.inputs.tag_name || github.event.release.tag_name || github.ref_name }}
           fail_on_unmatched_files: true
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-

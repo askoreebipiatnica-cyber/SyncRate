@@ -2,12 +2,19 @@
  * SyncRate - Content Script (DOM & Selection Engine)
  * Robust selection detection for popups, modal subscription overlays, Shadow DOM & iframes.
  * Features Shadow DOM encapsulation for tooltip isolation against host page CSS !important.
- * 
+ *
  * @license Apache-2.0
  */
 
 let hideTimeout = null;
 let currentTooltipHost = null;
+let activeRequestId = 0;
+let selectionDebounceTimer = null;
+let lastHandledText = '';
+let lastHandledTime = 0;
+
+const SENSITIVE_ATTR_REGEX = /(^|[-_\s])(cc|cvv|cvc|card|pan|secret|token|pin)($|[-_\s0-9])/i;
+const SENSITIVE_AUTOCOMPLETE_REGEX = /(cc-|current-password|new-password|one-time-code)/i;
 
 // ============================================================================
 // 1. SELECTION & SHADOW DOM RESOLVER
@@ -34,7 +41,7 @@ function getDeepSelection() {
     let text = '';
     let rect = null;
 
-    // 1. Check standard window selection
+    // 1. Standard window selection
     const winSel = window.getSelection();
     if (winSel && winSel.rangeCount > 0) {
         const candidate = winSel.toString();
@@ -46,7 +53,7 @@ function getDeepSelection() {
         }
     }
 
-    // 2. Check ShadowRoot selection if standard selection is empty
+    // 2. ShadowRoot selection if standard selection is empty
     if (!text.trim()) {
         let el = document.activeElement;
         while (el) {
@@ -69,7 +76,7 @@ function getDeepSelection() {
         }
     }
 
-    // 3. Check selected text within active input or textarea (common in subscription inputs)
+    // 3. Selected text inside active input or textarea
     if (!text.trim()) {
         const deepActive = getDeepActiveElement(document);
         if (deepActive && (deepActive.tagName === 'INPUT' || deepActive.tagName === 'TEXTAREA')) {
@@ -88,41 +95,38 @@ function getDeepSelection() {
     return { text, rect };
 }
 
+function isSensitiveInputElement(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'input' && tag !== 'textarea') return false;
+
+    const type = (el.getAttribute('type') || el.type || '').toLowerCase();
+    const name = el.getAttribute('name') || el.name || '';
+    const id = el.getAttribute('id') || el.id || '';
+    const autocomplete = el.getAttribute('autocomplete') || '';
+
+    if (type === 'password' || type === 'hidden') return true;
+    if (SENSITIVE_ATTR_REGEX.test(name) || SENSITIVE_ATTR_REGEX.test(id)) return true;
+    if (SENSITIVE_AUTOCOMPLETE_REGEX.test(autocomplete)) return true;
+    return false;
+}
+
 /**
- * Checks if the selection or active element resides inside sensitive fields (password, credit card, CVV).
+ * Checks if the selection or active element resides inside sensitive fields.
+ * Uses word-boundary matching so fields like "account" or "success" are not falsely blocked.
  * @returns {boolean}
  */
 function isSelectionInSensitiveField() {
     const deepActive = getDeepActiveElement(document);
-    if (deepActive) {
-        const tag = deepActive.tagName.toLowerCase();
-        if (tag === 'input' || tag === 'textarea') {
-            const type = (deepActive.getAttribute('type') || '').toLowerCase();
-            const name = (deepActive.getAttribute('name') || '').toLowerCase();
-            const id = (deepActive.getAttribute('id') || '').toLowerCase();
-            const autocomplete = (deepActive.getAttribute('autocomplete') || '').toLowerCase();
-
-            if (type === 'password' || type === 'hidden') return true;
-            if (name.includes('cc') || name.includes('card') || name.includes('cvv') || name.includes('cvc') || name.includes('secret') || name.includes('token')) return true;
-            if (id.includes('cc') || id.includes('card') || id.includes('cvv') || id.includes('cvc') || id.includes('secret') || id.includes('token')) return true;
-            if (autocomplete.includes('cc-') || autocomplete.includes('current-password')) return true;
-        }
-    }
+    if (isSensitiveInputElement(deepActive)) return true;
 
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0) {
         const node = sel.getRangeAt(0).commonAncestorContainer;
-        const el = node.nodeType === 1 ? node : node.parentElement;
+        const el = node && (node.nodeType === 1 ? node : node.parentElement);
         if (el) {
             const closestInput = el.closest('input, textarea');
-            if (closestInput) {
-                const type = (closestInput.type || '').toLowerCase();
-                const name = (closestInput.name || '').toLowerCase();
-                const id = (closestInput.id || '').toLowerCase();
-                return type === 'password' || type === 'hidden' ||
-                       name.includes('cc') || name.includes('card') || name.includes('cvv') || name.includes('secret') ||
-                       id.includes('cc') || id.includes('card') || id.includes('cvv') || id.includes('secret');
-            }
+            if (isSensitiveInputElement(closestInput)) return true;
         }
     }
 
@@ -130,7 +134,7 @@ function isSelectionInSensitiveField() {
 }
 
 // ============================================================================
-// 2. PARSER INTEGRATION
+// 2. PARSER INTEGRATION & FORMATTING
 // ============================================================================
 
 function parseCurrency(text) {
@@ -140,11 +144,27 @@ function parseCurrency(text) {
     return null;
 }
 
+function formatConvertedValue(val, locale) {
+    const absVal = Math.abs(val);
+    if (!Number.isFinite(val)) return '---';
+    if (absVal > 0 && absVal < 0.01) {
+        return new Intl.NumberFormat(locale, {
+            style: 'decimal',
+            minimumSignificantDigits: 2,
+            maximumSignificantDigits: 4,
+            maximumFractionDigits: 10
+        }).format(val);
+    }
+    return new Intl.NumberFormat(locale, {
+        style: 'decimal',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }).format(val);
+}
+
 // ============================================================================
 // 3. EVENT HANDLERS & MODAL/IFRAME PIPELINE
 // ============================================================================
-
-let selectionDebounceTimer = null;
 
 async function handleSelectionEvent(event) {
     try {
@@ -155,10 +175,15 @@ async function handleSelectionEvent(event) {
         const cleanedText = (text || '').replace(/[\u00A0\u202F\u200B-\u200D\uFEFF]/g, ' ').trim();
         if (!cleanedText || cleanedText.length > 80) return;
 
+        // Deduplicate rapid duplicate events for the same selection
+        const now = Date.now();
+        if (cleanedText === lastHandledText && (now - lastHandledTime) < 60) return;
+        lastHandledText = cleanedText;
+        lastHandledTime = now;
+
         const parseResult = parseCurrency(cleanedText);
         if (!parseResult) return;
 
-        // Calculate absolute coordinates
         let posX = 0;
         let posY = 0;
 
@@ -174,50 +199,51 @@ async function handleSelectionEvent(event) {
         if (isIframe) {
             chrome.runtime.sendMessage({
                 action: "RENDER_IN_TOP_FRAME",
-                text: cleanedText,
-                clientX: event ? event.clientX : 0,
-                clientY: event ? event.clientY : 0
+                text: cleanedText
             }).catch(() => {});
             return;
         }
 
-        await processSelectionText(cleanedText, posX, posY, false);
+        const reqId = ++activeRequestId;
+        await processSelectionText(cleanedText, posX, posY, false, reqId);
     } catch (e) {
-        // Suppress unexpected browser extension context lifecycle errors
+        // Suppress extension context lifecycle errors
     }
 }
 
-async function processSelectionText(text, x, y, fromIframe = false) {
+async function processSelectionText(text, x, y, fromIframe = false, reqId = ++activeRequestId) {
     try {
         const parseResult = parseCurrency(text);
-        if (!parseResult) return;
+        if (!parseResult || reqId !== activeRequestId) return;
 
         const settings = await chrome.storage.local.get({
             targetCurrency: 'RUB',
             rateSource: 'market',
             lang: 'auto'
         });
+        if (reqId !== activeRequestId) return;
 
         let currentLang = settings.lang === 'auto' ? (navigator.language.split('-')[0] || 'en') : settings.lang;
         if (currentLang === 'ua') currentLang = 'uk';
 
         const targetCurrencyUpper = (settings.targetCurrency || "RUB").trim().toUpperCase();
         if (parseResult.currency === targetCurrencyUpper) {
-            showTooltip(x, y, parseResult.amount, "Live", targetCurrencyUpper, currentLang, fromIframe);
+            showTooltip(x, y, parseResult.amount, "Live", targetCurrencyUpper, currentLang, fromIframe, reqId);
             return;
         }
 
-        const actualSource = settings.rateSource || 'market';
+        const actualSource = settings.rateSource === 'official' ? 'official' : 'market';
         const res = await chrome.runtime.sendMessage({
             action: "GET_RATE",
             from: parseResult.currency,
             to: targetCurrencyUpper,
             source: actualSource
         });
+        if (reqId !== activeRequestId) return;
 
-        if (res && res.success && res.rate) {
-            const displayDate = res.fallback ? (res.date + ' ⚠️') : res.date;
-            showTooltip(x, y, parseResult.amount * res.rate, displayDate, targetCurrencyUpper, currentLang, fromIframe);
+        if (res && res.success && typeof res.rate === 'number' && Number.isFinite(res.rate) && res.rate > 0) {
+            const displayDate = res.fallback ? ((res.date || 'Live') + ' ⚠️') : (res.date || 'Live');
+            showTooltip(x, y, parseResult.amount * res.rate, displayDate, targetCurrencyUpper, currentLang, fromIframe, reqId);
         }
     } catch (e) {}
 }
@@ -227,19 +253,18 @@ async function processSelectionText(text, x, y, fromIframe = false) {
 // ============================================================================
 
 chrome.runtime.onMessage.addListener((message) => {
-    if (message && message.action === "RENDER_IN_TOP_FRAME") {
+    if (message && message.action === "RENDER_IN_TOP_FRAME" && typeof message.text === 'string') {
         const isIframe = window !== window.top;
         if (!isIframe) {
-            processSelectionText(message.text, 0, 0, true);
+            const reqId = ++activeRequestId;
+            processSelectionText(message.text, 0, 0, true, reqId);
         }
     }
 });
 
-// Event registration with CAPTURE phase:
-// Intercepts selections before modal overlays, checkout iframes or dialogs can stopPropagation()!
+// Single deduplicated pointerup listener in CAPTURE phase
 const captureOptions = { capture: true, passive: true };
 
-document.addEventListener('mouseup', handleSelectionEvent, captureOptions);
 document.addEventListener('pointerup', handleSelectionEvent, captureOptions);
 document.addEventListener('keyup', (e) => {
     if (!e || typeof e.key !== 'string') return;
@@ -249,8 +274,8 @@ document.addEventListener('keyup', (e) => {
     }
 }, captureOptions);
 
-document.addEventListener('mousedown', (e) => {
-    if (currentTooltipHost && currentTooltipHost.contains(e.target)) return;
+// Tooltip has pointer-events: none, so any mousedown dismisses it and invalidates pending requests
+document.addEventListener('mousedown', () => {
     removeTooltip();
 }, captureOptions);
 
@@ -258,16 +283,26 @@ document.addEventListener('mousedown', (e) => {
 // 5. TOOLTIP RENDERER (Shadow DOM Isolation & High Z-Index Overlays)
 // ============================================================================
 
-function createBase(x, y, callback, fromIframe = false) {
-    removeTooltip();
-    const duplicate = document.getElementById('edge-currency-converter-tooltip');
-    if (duplicate) duplicate.remove();
+function clearTooltipDom() {
+    if (hideTimeout) {
+        clearTimeout(hideTimeout);
+        hideTimeout = null;
+    }
+    const existing = document.getElementById('edge-currency-converter-tooltip');
+    if (existing) existing.remove();
+    if (currentTooltipHost && currentTooltipHost.parentNode) {
+        try { currentTooltipHost.remove(); } catch (err) {}
+    }
+    currentTooltipHost = null;
+}
 
-    // Host element attached to body / fullscreenElement
+function createBase(x, y, callback, fromIframe = false, reqId = activeRequestId) {
+    if (reqId !== activeRequestId) return;
+    clearTooltipDom();
+
     const host = document.createElement('div');
     host.id = 'edge-currency-converter-tooltip';
 
-    // Host container positioning style
     const hostBaseStyle = 'all: initial; pointer-events: none !important; z-index: 2147483647 !important; display: block !important;';
     if (fromIframe) {
         host.style.cssText = hostBaseStyle + ' position: fixed !important; bottom: 20px !important; left: 50% !important; transform: translate(-50%, 0) !important;';
@@ -275,17 +310,17 @@ function createBase(x, y, callback, fromIframe = false) {
         host.style.cssText = hostBaseStyle + ' position: absolute !important; left: 0px !important; top: 0px !important;';
     }
 
-    // Attach Open Shadow DOM for complete CSS isolation from host page
     const shadow = host.attachShadow({ mode: 'open' });
-
-    // Inner visual card container
     const t = document.createElement('div');
     t.className = 'syncrate-tooltip-card';
-
-    const cardBaseStyle = 'box-sizing: border-box; visibility: hidden; padding: 12px 16px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; opacity: 0; transition: opacity 0.2s ease, transform 0.2s ease; display: flex; flex-direction: column; min-width: 140px; pointer-events: none;';
-    t.style.cssText = cardBaseStyle;
+    t.style.cssText = 'box-sizing: border-box; visibility: hidden; padding: 12px 16px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; opacity: 0; transition: opacity 0.2s ease, transform 0.2s ease; display: flex; flex-direction: column; min-width: 140px; pointer-events: none;';
 
     chrome.storage.local.get({ theme: 'dark' }, (res) => {
+        if (reqId !== activeRequestId) {
+            if (host.parentNode) host.remove();
+            return;
+        }
+
         const isDark = res.theme === 'dark';
         const bgColor = isDark ? '#161b22' : '#ffffff';
         const textColor = isDark ? '#f0f6fc' : '#1a1a1a';
@@ -298,7 +333,15 @@ function createBase(x, y, callback, fromIframe = false) {
         callback(t, textColor);
         shadow.appendChild(t);
 
+        const hostContainer = document.fullscreenElement || document.body || document.documentElement;
+        if (!hostContainer) return;
+        hostContainer.appendChild(host);
+        currentTooltipHost = host;
+        hideTimeout = setTimeout(removeTooltip, 7000);
+
         requestAnimationFrame(() => {
+            if (reqId !== activeRequestId || currentTooltipHost !== host) return;
+
             if (fromIframe) {
                 t.style.opacity = '1';
                 t.style.visibility = 'visible';
@@ -341,23 +384,15 @@ function createBase(x, y, callback, fromIframe = false) {
             }
         });
     });
-
-    const hostContainer = document.fullscreenElement || document.body || document.documentElement;
-    hostContainer.appendChild(host);
-    currentTooltipHost = host;
-    hideTimeout = setTimeout(removeTooltip, 7000);
 }
 
-function showTooltip(x, y, val, date, target, lang, fromIframe = false) {
+function showTooltip(x, y, val, date, target, lang, fromIframe = false, reqId = activeRequestId) {
+    if (reqId !== activeRequestId || !Number.isFinite(val)) return;
     const locales = { 'uk': 'uk-UA', 'ru': 'ru-RU', 'de': 'de-DE', 'es': 'es-ES', 'zh': 'zh-CN', 'kk': 'kk-KZ' };
     const locale = locales[lang] || 'en-US';
 
     createBase(x, y, (t, textColor) => {
-        const formatted = new Intl.NumberFormat(locale, {
-            style: 'decimal',
-            minimumFractionDigits: val < 0.01 ? 2 : 2,
-            maximumFractionDigits: val < 0.01 ? 8 : 2
-        }).format(val);
+        const formatted = formatConvertedValue(val, locale);
 
         const icon = date.includes('⚠️') ? '⚠️' : (date === 'Live' ? '⚡' : '🏛');
         const mainSpan = document.createElement('span');
@@ -370,15 +405,11 @@ function showTooltip(x, y, val, date, target, lang, fromIframe = false) {
 
         t.appendChild(mainSpan);
         t.appendChild(subSpan);
-    }, fromIframe);
+    }, fromIframe, reqId);
 }
 
 function removeTooltip() {
-    if (hideTimeout) clearTimeout(hideTimeout);
-    const existing = document.getElementById('edge-currency-converter-tooltip');
-    if (existing) existing.remove();
-    if (currentTooltipHost && currentTooltipHost.parentNode) {
-        try { currentTooltipHost.remove(); } catch (err) {}
-    }
-    currentTooltipHost = null;
+    activeRequestId++;
+    lastHandledText = '';
+    clearTooltipDom();
 }

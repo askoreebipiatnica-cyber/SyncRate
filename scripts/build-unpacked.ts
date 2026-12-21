@@ -25,6 +25,11 @@ function writeExtensionFiles() {
   const folderPath = path.join(process.cwd(), 'extension');
   const PUBLIC_OUTPUT_DIR = path.join(process.cwd(), 'public', 'extension');
   const PUBLIC_ICONS_DIR = path.join(PUBLIC_OUTPUT_DIR, 'icons');
+
+  // Clean stale files in public/extension before copying so deleted/test files never linger
+  if (fs.existsSync(PUBLIC_OUTPUT_DIR)) {
+    fs.rmSync(PUBLIC_OUTPUT_DIR, { recursive: true, force: true });
+  }
   ensureDirectoryExistence(PUBLIC_OUTPUT_DIR);
   ensureDirectoryExistence(PUBLIC_ICONS_DIR);
 
@@ -125,4 +130,5 @@ async function createZipArchive() {
 writeExtensionFiles();
 createZipArchive().catch(err => {
   console.error('❌ Failed to create zip package:', err);
+  process.exit(1);
 });

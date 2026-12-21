@@ -22,6 +22,8 @@ const BANK_NAMES = SHARED_CURRENCIES.OFFICIAL_BANKS || {
     BYN: 'НБРБ',
     EUR: 'ECB'
 };
+const getFiatDisplayName = SHARED_CURRENCIES.getFiatDisplayName || ((code) => code);
+const getCryptoDisplayName = SHARED_CURRENCIES.getCryptoDisplayName || ((code) => code);
 
 const DICT = {
     ru: {
@@ -379,7 +381,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             const opt = document.createElement('option');
             opt.value = c;
             const key = 'cur_' + c.toLowerCase();
-            opt.textContent = (DICT[currentLang] && DICT[currentLang][key]) ? DICT[currentLang][key] : c;
+            opt.textContent = (DICT[currentLang] && DICT[currentLang][key])
+                ? DICT[currentLang][key]
+                : getFiatDisplayName(c, currentLang);
             if (c === selected) opt.selected = true;
             fg.appendChild(opt);
         });
@@ -389,7 +393,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         CRYPTO_CURRENCIES.forEach((c) => {
             const opt = document.createElement('option');
             opt.value = c;
-            opt.textContent = c;
+            opt.textContent = getCryptoDisplayName(c);
             if (c === selected) opt.selected = true;
             cg.appendChild(opt);
         });

@@ -216,6 +216,22 @@ async function run() {
     assert.ok(currencies.POPUP_CRYPTO_CURRENCIES.includes('AVAX'));
     assert.ok(currencies.POPUP_CRYPTO_CURRENCIES.includes('POL'));
   });
+  await test('Every fiat currency has a localized full name in all 7 locales & cryptos have names', () => {
+    const locales = ['ru', 'en', 'uk', 'kk', 'zh', 'de', 'es'];
+    for (const loc of locales) {
+      for (const code of currencies.FIAT_CODES) {
+        const label = currencies.getFiatDisplayName(code, loc);
+        assert.ok(label.includes(`(${code})`), `Missing full name for ${code} in ${loc}: got "${label}"`);
+      }
+    }
+    for (const code of currencies.POPUP_CRYPTO_CURRENCIES) {
+      const label = currencies.getCryptoDisplayName(code);
+      assert.ok(label.length > 0, `Empty crypto label for ${code}`);
+      if (code !== 'BNB' && code !== 'XRP' && code !== 'WAVES') {
+        assert.ok(label.includes(`(${code})`), `Missing full crypto name for ${code}: got "${label}"`);
+      }
+    }
+  });
   await test('Parser recognizes extended fiat & crypto codes', () => {
     assert.strictEqual(parseCurrencyString('100 SEK')?.currency, 'SEK');
     assert.strictEqual(parseCurrencyString('100 NOK')?.currency, 'NOK');

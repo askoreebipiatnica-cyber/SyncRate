@@ -1,5 +1,9 @@
 # <img src="extension/icons/icon128.png" width="48" align="center" alt="" /> SyncRate — Free & Open Source Currency & Crypto Converter
 
+<p align="center">
+  <img src="assets/banner.gif" alt="SyncRate — Highlight 100 USD once and convert to RUB, EUR, CNY, GBP, KZT, and BTC" width="100%" />
+</p>
+
 > **Мгновенная конвертация валют и криптовалют при выделении текста прямо в браузере. Полностью бесплатное расширение с открытым исходным кодом.**
 
 [![Version](https://img.shields.io/badge/Version-2.0.0-6e40c9.svg)](https://github.com/askoreebipiatnica-cyber/SyncRate/releases/tag/v2.0.0)

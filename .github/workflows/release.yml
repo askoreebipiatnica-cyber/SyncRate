@@ -4,12 +4,14 @@ on:
   release:
     types: [published, created]
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name to upload assets to (leave empty for latest release/current tag)'
+        description: 'Tag name to create/upload assets to (leave empty to use extension/manifest.json version)'
         required: false
         type: string
 
@@ -23,32 +25,97 @@ jobs:
       - name: Checkout codebase
         uses: actions/checkout@v4
 
+      - name: Resolve release tag and check if needed
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GIT_REF: ${{ github.ref }}
+          GIT_REF_NAME: ${{ github.ref_name }}
+        run: |
+          MANIFEST_VERSION="$(node -p "require('./extension/manifest.json').version")"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ -n "$RELEASE_TAG" ]; then
+            TAG="$RELEASE_TAG"
+          elif [ "${GIT_REF#refs/tags/}" != "$GIT_REF" ]; then
+            TAG="$GIT_REF_NAME"
+          else
+            TAG="v${MANIFEST_VERSION}"
+          fi
+
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [ "$EVENT_NAME" = "push" ] && [ "$GIT_REF" = "refs/heads/main" ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "Tag ${TAG} already exists on origin. Skipping automatic release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Tag ${TAG} not found. Creating release automatically."
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js
+        if: steps.meta.outputs.should_release == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.meta.outputs.should_release == 'true'
         run: npm install
 
       - name: Build extension and pack ZIP
+        if: steps.meta.outputs.should_release == 'true'
         run: npm run build
 
       - name: Run deterministic tests
+        if: steps.meta.outputs.should_release == 'true'
         run: node extension/background.api.test.js && npm test
 
       - name: Generate SHA-256 checksum
+        if: steps.meta.outputs.should_release == 'true'
         run: sha256sum SyncRate.zip > SyncRate.zip.sha256
 
-      - name: Upload SyncRate.zip and checksum to Release
+      - name: Extract release notes from CHANGELOG.md
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const ver = process.env.VERSION;
+            if (!fs.existsSync("CHANGELOG.md")) {
+              fs.writeFileSync("release-notes.md", "");
+              process.exit(0);
+            }
+            const text = fs.readFileSync("CHANGELOG.md", "utf8");
+            const esc = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const re = new RegExp("## \\[" + esc + "\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n\\n## \\[|\\n## \\[|$)");
+            const m = text.match(re);
+            fs.writeFileSync("release-notes.md", m ? m[1].trim() + "\n" : "");
+          '
+
+      - name: Create Release and upload SyncRate.zip and checksum
+        if: steps.meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          name: SyncRate ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          body_path: release-notes.md
           files: |
             SyncRate.zip
             SyncRate.zip.sha256
-          tag_name: ${{ github.event.inputs.tag_name || github.event.release.tag_name || github.ref_name }}
+          make_latest: true
           fail_on_unmatched_files: true
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+

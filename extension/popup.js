@@ -1,4 +1,4 @@
-const manifestVersion = chrome.runtime?.getManifest?.()?.version || '2.0.0';
+const manifestVersion = chrome.runtime?.getManifest?.()?.version || '2.0.1';
 const CONFIG = {
     RELEASES_API_URL: 'https://api.github.com/repos/askoreebipiatnica-cyber/SyncRate/releases/latest',
     RELEASES_PAGE_URL: 'https://github.com/askoreebipiatnica-cyber/SyncRate/releases',

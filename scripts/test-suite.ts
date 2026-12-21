@@ -119,7 +119,7 @@ function request(
 
 async function run() {
   console.log('\n======================================================');
-  console.log('🚀 SyncRate v2.0.0 Deterministic Test Suite');
+  console.log('🚀 SyncRate v2.0.1 Deterministic Test Suite');
   console.log('======================================================\n');
 
   // --- 1. BUG-01: Fractional word numerals ---
@@ -227,7 +227,7 @@ async function run() {
     for (const code of currencies.POPUP_CRYPTO_CURRENCIES) {
       const label = currencies.getCryptoDisplayName(code);
       assert.ok(label.length > 0, `Empty crypto label for ${code}`);
-      if (code !== 'BNB' && code !== 'XRP' && code !== 'WAVES') {
+      if (code !== 'WAVES') {
         assert.ok(label.includes(`(${code})`), `Missing full crypto name for ${code}: got "${label}"`);
       }
     }
@@ -299,10 +299,10 @@ async function run() {
       assert.strictEqual(JSON.parse(res.body).status, 'ok');
     });
 
-    await test('GET /version.json returns 2.0.0', async () => {
+    await test('GET /version.json returns 2.0.1', async () => {
       const res = await request(server, 'GET', '/version.json');
       assert.strictEqual(res.status, 200);
-      assert.strictEqual(JSON.parse(res.body).version, '2.0.0');
+      assert.strictEqual(JSON.parse(res.body).version, '2.0.1');
     });
 
     await test('BUG-05: GET /SyncRate.crx is removed (does not serve fake CRX)', async () => {
@@ -394,19 +394,19 @@ async function run() {
       assert.ok(!f.includes('services.js'), `Legacy services.js in ZIP: ${f}`);
     }
     const manifestJson = JSON.parse(await zip.file('manifest.json')!.async('string'));
-    assert.strictEqual(manifestJson.version, '2.0.0');
+    assert.strictEqual(manifestJson.version, '2.0.1');
     assert.ok(!JSON.stringify(manifestJson).includes('run.app'));
   });
 
-  await test('Release metadata synced to 2.0.0 across package, manifest, constants, and CHANGELOG', () => {
+  await test('Release metadata synced to 2.0.1 across package, manifest, constants, and CHANGELOG', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
     const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'extension', 'manifest.json'), 'utf8'));
     const constants = fs.readFileSync(path.join(process.cwd(), 'src', 'constants.ts'), 'utf8');
     const changelog = fs.readFileSync(path.join(process.cwd(), 'CHANGELOG.md'), 'utf8');
-    assert.strictEqual(pkg.version, '2.0.0');
-    assert.strictEqual(manifest.version, '2.0.0');
-    assert.ok(constants.includes("VERSION: '2.0.0'"));
-    assert.ok(changelog.includes('## [2.0.0]'));
+    assert.strictEqual(pkg.version, '2.0.1');
+    assert.strictEqual(manifest.version, '2.0.1');
+    assert.ok(constants.includes("VERSION: '2.0.1'"));
+    assert.ok(changelog.includes('## [2.0.1]'));
   });
 
   await test('BUG-09 & BUG-17: No leaked run.app host, installId, or innerHTML in extension/', () => {

@@ -10,7 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const REPO_ISSUES_URL = "https://github.com/askoreebipiatnica-cyber/SyncRate/issues/new";
-const APP_VERSION = "2.0.0";
+const APP_VERSION = "2.0.1";
 
 function isPrivateOrLocalHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -229,8 +229,8 @@ export async function createApp(options: { withVite?: boolean } = {}) {
   app.get("/version.json", (_req, res) => {
     res.json({
       version: APP_VERSION,
-      notes: "SyncRate Community Edition v2.0.0: Major stability & security release fixing 17 audit issues, unified 164+ fiat & 33+ crypto catalog, hardened API/server validation, zero tracking.",
-      date: "2026-12-20"
+      notes: "SyncRate Community Edition v2.0.1: Full localized names & flags for all 164 fiat currencies across all 7 languages, full names for all 33 cryptocurrencies, and refreshed demo preview.",
+      date: "2026-12-21"
     });
   });
 

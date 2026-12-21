@@ -1,8 +1,8 @@
 # SyncRate — Feature Status Tracker / Таблица статуса возможностей
 
-This document tracks all implemented functional modules for the SyncRate v2.0.0 Open Source project (Apache-2.0, zero tracking).
+This document tracks all implemented functional modules for the SyncRate v2.0.1 Open Source project (Apache-2.0, zero tracking).
 
-В этом документе отражён фактический статус модулей открытого проекта SyncRate v2.0.0 (Apache-2.0, без отслеживания пользователей).
+В этом документе отражён фактический статус модулей открытого проекта SyncRate v2.0.1 (Apache-2.0, без отслеживания пользователей).
 
 ---
 

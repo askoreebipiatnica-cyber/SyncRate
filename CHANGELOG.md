@@ -4,6 +4,20 @@
 
 ---
 
+## [2.0.1] — 2026-12-21
+
+### 🇷🇺 Русский
+- **Полные названия всех валют и криптовалют в попапе**: все **164 фиатные валюты** теперь отображаются с полным локализованным названием и флагом на всех 7 языках (включая редкие коды `GGP`, `IMP`, `JEP`, `KID`, `TVD`, `SVC`, `XDR`, `ZWL`), а все **33 криптовалюты** — с понятными названиями (например, `Tether (USDT)`, `Bitcoin (BTC)`, `Binance Coin (BNB)`, `Ripple (XRP)`, `Toncoin (TON)`).
+- **Кэширование `Intl.DisplayNames`**: мгновенная отрисовка всех выпадающих списков попапа.
+- **GitHub README**: добавлена анимированная демонстрация `assets/syncrate-demo.gif`.
+
+### 🇬🇧 English
+- **Full names for all fiat & crypto currencies in popup**: all **164 fiat currencies** now display full localized names with flags across all 7 languages (including rare codes `GGP`, `IMP`, `JEP`, `KID`, `TVD`, `SVC`, `XDR`, `ZWL`), and all **33 cryptocurrencies** show descriptive names (e.g., `Tether (USDT)`, `Bitcoin (BTC)`, `Binance Coin (BNB)`, `Ripple (XRP)`, `Toncoin (TON)`).
+- **Cached `Intl.DisplayNames`**: instant rendering across all popup dropdowns.
+- **GitHub README**: added animated demo preview `assets/syncrate-demo.gif`.
+
+---
+
 ## [2.0.0] — 2026-12-20
 
 ### 🇷🇺 Русский

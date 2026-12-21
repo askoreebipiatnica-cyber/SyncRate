@@ -1,7 +1,10 @@
 const manifestVersion = chrome.runtime?.getManifest?.()?.version || '2.0.1';
+const REPO_URL_PREFIX = 'https://github.com/askoreebipiatnica-cyber/SyncRate/';
+const UPDATE_CHECK_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const DEFAULT_DASHBOARD_BASES = ['USD', 'EUR', 'RUB', 'GBP'];
 const CONFIG = {
     RELEASES_API_URL: 'https://api.github.com/repos/askoreebipiatnica-cyber/SyncRate/releases/latest',
-    RELEASES_PAGE_URL: 'https://github.com/askoreebipiatnica-cyber/SyncRate/releases',
+    RELEASES_PAGE_URL: 'https://github.com/askoreebipiatnica-cyber/SyncRate/releases/latest',
     ISSUES_URL: 'https://github.com/askoreebipiatnica-cyber/SyncRate/issues/new',
     VERSION: manifestVersion
 };
@@ -60,6 +63,8 @@ const DICT = {
         update_available: 'Доступно обновление!',
         update_latest: 'Установлена последняя версия',
         update_error: 'Открыть релизы GitHub',
+        update_banner_text: 'Доступно обновление {ver}. ',
+        update_banner_link: 'Скачать на GitHub →',
         ready: 'Готово!'
     },
     uk: {
@@ -96,6 +101,8 @@ const DICT = {
         update_available: 'Доступне оновлення!',
         update_latest: 'Встановлено останню версію',
         update_error: 'Відкрити релізи GitHub',
+        update_banner_text: 'Доступне оновлення {ver}. ',
+        update_banner_link: 'Завантажити на GitHub →',
         ready: 'Готово!'
     },
     kk: {
@@ -132,6 +139,8 @@ const DICT = {
         update_available: 'Жаңарту бар!',
         update_latest: 'Соңғы нұсқа орнатылған',
         update_error: 'GitHub релиздерін ашу',
+        update_banner_text: '{ver} жаңартуы қолжетімді. ',
+        update_banner_link: 'GitHub-тан жүктеу →',
         ready: 'Дайын!'
     },
     en: {
@@ -168,6 +177,8 @@ const DICT = {
         update_available: 'New update available!',
         update_latest: 'Latest version installed',
         update_error: 'Open GitHub Releases',
+        update_banner_text: 'Update {ver} is available. ',
+        update_banner_link: 'Get it on GitHub →',
         ready: 'Ready!'
     },
     zh: {
@@ -204,6 +215,8 @@ const DICT = {
         update_available: '发现新版本！',
         update_latest: '已是最新版本',
         update_error: '打开 GitHub 发布页',
+        update_banner_text: '发现新版本 {ver}。',
+        update_banner_link: '前往 GitHub 更新 →',
         ready: '完成！'
     },
     de: {
@@ -240,6 +253,8 @@ const DICT = {
         update_available: 'Neues Update verfügbar!',
         update_latest: 'Aktuellste Version installiert',
         update_error: 'GitHub Releases öffnen',
+        update_banner_text: 'Update {ver} verfügbar. ',
+        update_banner_link: 'Auf GitHub laden →',
         ready: 'Fertig!'
     },
     es: {
@@ -276,6 +291,8 @@ const DICT = {
         update_available: '¡Actualización disponible!',
         update_latest: 'Última versión instalada',
         update_error: 'Abrir GitHub Releases',
+        update_banner_text: 'Actualización {ver} disponible. ',
+        update_banner_link: 'Descargar en GitHub →',
         ready: '¡Listo!'
     }
 };
@@ -320,9 +337,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         lang: 'auto',
         targetCurrency: 'RUB',
         rateSource: 'market',
-        dashboardBases: ['USD', 'EUR', 'RUB', 'GBP'],
-        theme: 'dark'
+        dashboardBases: DEFAULT_DASHBOARD_BASES,
+        theme: 'dark',
+        updateCheckCache: null,
+        dismissedUpdateVersion: ''
     });
+    if (!Array.isArray(state.dashboardBases) || state.dashboardBases.length < 4) {
+        state.dashboardBases = DEFAULT_DASHBOARD_BASES.map((def, i) =>
+            (Array.isArray(state.dashboardBases) && typeof state.dashboardBases[i] === 'string' && state.dashboardBases[i])
+                ? state.dashboardBases[i]
+                : def
+        );
+    }
 
     const resolveLang = (raw) => {
         let code = raw === 'auto' ? (navigator.language.split('-')[0] || 'en') : raw;
@@ -531,9 +557,109 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // Update checker -> GitHub Releases API (with concurrency guard)
+    // Update notification banner & checker -> GitHub Releases API (6h cache, zero tracking)
+    const updateBanner = document.getElementById('update-banner');
+    const updateBannerText = document.getElementById('update-banner-text');
+    const updateBannerLink = document.getElementById('update-banner-link');
+    const updateBannerClose = document.getElementById('update-banner-close');
+    const newVersionBadge = document.getElementById('new-version-badge');
     const updateLink = document.getElementById('update-link');
+    let availableUpdate = null; // { tag, url }
     let isCheckingUpdates = false;
+
+    const sanitizeReleaseUrl = (raw) =>
+        (typeof raw === 'string' && raw.startsWith(REPO_URL_PREFIX)) ? raw : CONFIG.RELEASES_PAGE_URL;
+
+    const renderUpdateBanner = () => {
+        if (!updateBanner) return;
+        const shouldShow = availableUpdate &&
+            isNewerVersion(availableUpdate.tag, CONFIG.VERSION) &&
+            state.dismissedUpdateVersion !== availableUpdate.tag;
+
+        if (shouldShow) {
+            const labelVer = availableUpdate.tag.startsWith('v') ? availableUpdate.tag : ('v' + availableUpdate.tag);
+            if (updateBannerText) {
+                updateBannerText.textContent = i18n('update_banner_text').replace('{ver}', labelVer);
+            }
+            if (updateBannerLink) {
+                updateBannerLink.textContent = i18n('update_banner_link');
+                updateBannerLink.setAttribute('href', availableUpdate.url);
+            }
+            updateBanner.classList.add('visible');
+            if (newVersionBadge) newVersionBadge.style.display = 'inline-block';
+        } else {
+            updateBanner.classList.remove('visible');
+            if (newVersionBadge && (!availableUpdate || !isNewerVersion(availableUpdate.tag, CONFIG.VERSION))) {
+                newVersionBadge.style.display = 'none';
+            }
+        }
+    };
+
+    if (updateBannerLink) {
+        updateBannerLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            const targetUrl = sanitizeReleaseUrl(availableUpdate?.url || updateBannerLink.getAttribute('href'));
+            chrome.tabs.create({ url: targetUrl });
+        });
+    }
+
+    if (updateBannerClose) {
+        updateBannerClose.addEventListener('click', () => {
+            if (availableUpdate?.tag) {
+                state.dismissedUpdateVersion = availableUpdate.tag;
+                chrome.storage.local.set({ dismissedUpdateVersion: availableUpdate.tag });
+            }
+            renderUpdateBanner();
+        });
+    }
+
+    // Re-localize banner text when user switches language
+    saveBtn.addEventListener('click', () => {
+        setTimeout(renderUpdateBanner, 0);
+    });
+
+    const fetchLatestRelease = async () => {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        try {
+            const res = await fetch(CONFIG.RELEASES_API_URL, {
+                headers: { Accept: 'application/vnd.github+json' },
+                signal: controller ? controller.signal : undefined
+            });
+            if (!res.ok) throw new Error('GitHub API HTTP ' + res.status);
+            const data = await res.json();
+            const remoteTag = typeof data?.tag_name === 'string' ? data.tag_name.trim() : '';
+            const releaseUrl = sanitizeReleaseUrl(data?.html_url);
+            const entry = { tag: remoteTag, url: releaseUrl, checkedAt: Date.now() };
+            chrome.storage.local.set({ updateCheckCache: entry });
+            return entry;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    };
+
+    // Automatic throttled background check on popup open
+    (async () => {
+        const cache = state.updateCheckCache;
+        const now = Date.now();
+        if (cache && typeof cache.tag === 'string' && typeof cache.checkedAt === 'number' && (now - cache.checkedAt) < UPDATE_CHECK_TTL_MS) {
+            if (isNewerVersion(cache.tag, CONFIG.VERSION)) {
+                availableUpdate = { tag: cache.tag, url: sanitizeReleaseUrl(cache.url) };
+                renderUpdateBanner();
+            }
+            return;
+        }
+        try {
+            const latest = await fetchLatestRelease();
+            if (latest.tag && isNewerVersion(latest.tag, CONFIG.VERSION)) {
+                availableUpdate = { tag: latest.tag, url: latest.url };
+                renderUpdateBanner();
+            }
+        } catch (err) {
+            // Silent fail on offline/rate-limited environments
+        }
+    })();
+
     if (updateLink) {
         updateLink.addEventListener('click', async (e) => {
             e.preventDefault();
@@ -549,26 +675,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             };
 
             try {
-                const res = await fetch(CONFIG.RELEASES_API_URL, {
-                    headers: { Accept: 'application/vnd.github+json' }
-                });
-                if (!res.ok) throw new Error('GitHub API HTTP ' + res.status);
-                const data = await res.json();
-                const remoteTag = typeof data?.tag_name === 'string' ? data.tag_name : '';
-                const releaseUrl = (typeof data?.html_url === 'string' && data.html_url.startsWith('https://github.com/'))
-                    ? data.html_url
-                    : CONFIG.RELEASES_PAGE_URL;
-
-                if (remoteTag && isNewerVersion(remoteTag, CONFIG.VERSION)) {
-                    const badge = document.getElementById('new-version-badge');
-                    if (badge) badge.style.display = 'inline-block';
+                const latest = await fetchLatestRelease();
+                if (latest.tag && isNewerVersion(latest.tag, CONFIG.VERSION)) {
+                    availableUpdate = { tag: latest.tag, url: latest.url };
+                    state.dismissedUpdateVersion = '';
+                    chrome.storage.local.set({ dismissedUpdateVersion: '' });
+                    renderUpdateBanner();
                     updateLink.textContent = i18n('update_available');
-                    setTimeout(() => {
-                        chrome.tabs.create({ url: releaseUrl });
-                        updateLink.textContent = i18n('check_updates');
-                        isCheckingUpdates = false;
-                    }, 1200);
+                    restoreLabel(2500);
                 } else {
+                    availableUpdate = null;
+                    renderUpdateBanner();
                     updateLink.textContent = i18n('update_latest');
                     restoreLabel(2000);
                 }

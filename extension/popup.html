@@ -13,6 +13,15 @@
         .icon-btn:hover { background: var(--border); }
         .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
         .update-badge { background: #e53935; color: white; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 800; margin-left: 6px; display: none; }
+        .update-banner { display: none; align-items: center; gap: 8px; padding: 10px 14px; background: rgba(245, 158, 11, 0.14); border-bottom: 1px solid rgba(245, 158, 11, 0.35); color: #92400e; font-size: 11px; line-height: 1.35; }
+        [data-theme="dark"] .update-banner { background: rgba(245, 158, 11, 0.12); border-bottom-color: rgba(245, 158, 11, 0.32); color: #fcd34d; }
+        .update-banner.visible { display: flex; }
+        .update-banner-icon { flex-shrink: 0; font-size: 13px; }
+        .update-banner-body { flex: 1; min-width: 0; }
+        .update-banner-link { color: var(--primary); font-weight: 700; text-decoration: none; white-space: nowrap; }
+        .update-banner-link:hover { text-decoration: underline; }
+        .update-banner-close { flex-shrink: 0; background: transparent; border: none; color: inherit; opacity: 0.7; cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 4px; }
+        .update-banner-close:hover { opacity: 1; background: rgba(245, 158, 11, 0.2); }
         .tabs { display: flex; background: var(--card); border-bottom: 1px solid var(--border); }
         .tab { flex: 1; display: flex; justify-content: center; align-items: center; gap: 6px; padding: 12px 0; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--subtext); transition: 0.2s; }
         .tab svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -42,6 +51,15 @@
             <button class="icon-btn" id="feedback-btn" title="Feedback"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></button>
             <button class="icon-btn" id="theme-btn" title="Dark/Light Mode"><svg id="theme-icon" viewBox="0 0 24 24"><path id="theme-icon-path" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
         </div>
+    </div>
+
+    <div id="update-banner" class="update-banner" role="alert" aria-live="polite">
+        <span class="update-banner-icon" aria-hidden="true">⚠️</span>
+        <div class="update-banner-body">
+            <span id="update-banner-text">Доступно обновление</span>
+            <a id="update-banner-link" class="update-banner-link" href="https://github.com/askoreebipiatnica-cyber/SyncRate/releases/latest" target="_blank" rel="noopener noreferrer">GitHub →</a>
+        </div>
+        <button id="update-banner-close" class="update-banner-close" type="button" aria-label="Close">×</button>
     </div>
 
     <div class="tabs">

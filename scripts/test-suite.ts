@@ -420,6 +420,18 @@ async function run() {
     }
   });
 
+  await test('Popup displays version in header/settings/footer and includes update warning banner', () => {
+    const popupHtml = fs.readFileSync(path.join(process.cwd(), 'extension', 'popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.join(process.cwd(), 'extension', 'popup.js'), 'utf8');
+    for (const id of ['app-version-header', 'app-version-settings', 'app-version-footer', 'update-banner', 'update-banner-text', 'update-banner-link', 'update-banner-close']) {
+      assert.ok(popupHtml.includes(`id="${id}"`), `Missing #${id} in popup.html`);
+    }
+    assert.ok(popupJs.includes('UPDATE_CHECK_TTL_MS'));
+    assert.ok(popupJs.includes("https://github.com/askoreebipiatnica-cyber/SyncRate/"));
+    assert.strictEqual((popupJs.match(/update_banner_text:/g) || []).length, 7, 'Expected 7 localized update_banner_text strings');
+    assert.strictEqual((popupJs.match(/update_banner_link:/g) || []).length, 7, 'Expected 7 localized update_banner_link strings');
+  });
+
   console.log('\n======================================================');
   console.log(`🎉 Results: ${passed} passed, ${failed} failed`);
   console.log('======================================================\n');
